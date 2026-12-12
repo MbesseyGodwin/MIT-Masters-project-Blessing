@@ -1,0 +1,33 @@
+appId: ng.miva.nbfds.desktop
+productName: NBFDS Fraud Detection
+copyright: Copyright © 2026 Nnabuife Blessing Funanya — Miva Open University
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+extraResources:
+  - from: ../../packages/engine/assets/model_artifact.json
+    to: model_artifact.json
+  - from: ../../node_modules/sql.js/dist/sql-wasm.wasm
+    to: sql-wasm.wasm
+mac:
+  category: public.app-category.finance
+  identity: null
+  target:
+    - dmg
+    - zip
+win:
+  signAndEditExecutable: false
+  target:
+    - nsis
+    - portable
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+linux:
+  target:
+    - AppImage
+  category: Finance

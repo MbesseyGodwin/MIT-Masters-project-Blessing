@@ -1,0 +1,19 @@
+{
+  "name": "@nbfds/database",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nbfds/engine": "*",
+    "@nbfds/shared": "*",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "@types/sql.js": "^1.4.9",
+    "vitest": "^3.1.1"
+  }
+}

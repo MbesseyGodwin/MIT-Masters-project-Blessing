@@ -1,0 +1,20 @@
+{
+  "name": "@nbfds/api",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.2",
+    "@nbfds/database": "*",
+    "@nbfds/engine": "*",
+    "@nbfds/shared": "*",
+    "fastify": "^5.2.2"
+  },
+  "devDependencies": {
+    "vitest": "^3.1.1"
+  }
+}

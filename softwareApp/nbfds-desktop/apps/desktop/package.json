@@ -1,0 +1,40 @@
+{
+  "name": "@nbfds/desktop",
+  "version": "1.0.0",
+  "description": "Nigerian Banking Fraud Detection System (NBFDS) — Offline Full-Stack Desktop Application",
+  "author": "Nnabuife Blessing Funanya (Miva Open University)",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev:renderer": "vite",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json --noEmit && esbuild electron/main.ts --bundle --platform=node --target=node20 --external:electron --outfile=dist-electron/main.js && esbuild electron/preload.ts --bundle --platform=node --target=node20 --external:electron --outfile=dist-electron/preload.js",
+    "build": "npm run build:renderer && npm run build:electron",
+    "dev": "npm run build:electron && electron .",
+    "package:mac": "electron-builder --mac --config electron-builder.yml",
+    "package:win": "electron-builder --win --config electron-builder.yml",
+    "package:linux": "electron-builder --linux --config electron-builder.yml"
+  },
+  "dependencies": {
+    "@nbfds/api": "*",
+    "@nbfds/database": "*",
+    "@nbfds/engine": "*",
+    "@nbfds/shared": "*",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-select": "^5.10.2",
+    "recharts": "^2.15.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "electron": "45.3.4",
+    "electron-builder": "^25.1.8",
+    "postcss": "^8.5.2",
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.1.1"
+  }
+}

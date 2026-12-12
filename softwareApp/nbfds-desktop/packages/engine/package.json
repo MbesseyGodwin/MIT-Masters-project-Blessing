@@ -1,0 +1,16 @@
+{
+  "name": "@nbfds/engine",
+  "version": "1.0.0",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs'); fs.mkdirSync('dist/assets',{recursive:true}); fs.copyFileSync('assets/model_artifact.json','dist/assets/model_artifact.json');\"",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@nbfds/shared": "*"
+  },
+  "devDependencies": {
+    "vitest": "^3.1.1"
+  }
+}

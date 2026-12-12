@@ -1,0 +1,29 @@
+{
+  "name": "nbfds-desktop-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nigerian Banking Fraud Detection System (NBFDS) — Full-Stack Offline TypeScript & SQLite Desktop Application",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build:shared": "npm --workspace=@nbfds/shared run build",
+    "build:engine": "npm --workspace=@nbfds/engine run build",
+    "build:database": "npm --workspace=@nbfds/database run build",
+    "build:api": "npm --workspace=@nbfds/api run build",
+    "build:desktop": "npm --workspace=@nbfds/desktop run build",
+    "build": "npm run build:shared && npm run build:engine && npm run build:database && npm run build:api && npm run build:desktop",
+    "dev": "npm --workspace=@nbfds/desktop run dev",
+    "test": "npm --workspace=@nbfds/engine run test && npm --workspace=@nbfds/database run test && npm --workspace=@nbfds/api run test",
+    "package:mac": "npm run build && npm --workspace=@nbfds/desktop run package:mac",
+    "package:win": "npm run build && npm --workspace=@nbfds/desktop run package:win",
+    "package:linux": "npm run build && npm --workspace=@nbfds/desktop run package:linux",
+    "export-model": "../../.venv/bin/python3 scripts/export_model_to_ts.py"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  }
+}
