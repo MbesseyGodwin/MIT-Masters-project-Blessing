@@ -1,3 +1,5 @@
+// File: softwareApp/nbfds-desktop/packages/engine/src/hybridEngine.ts
+
 import { performance } from "perf_hooks";
 import {
   AttributionFactor,
@@ -436,11 +438,11 @@ export class HybridFraudEngine {
     const trace: PipelineStepTrace[] = [];
 
     // =========================================================================
-    // DECISION GATE 1 (LAYER 1): HARD CENTRAL BANK OF NIGERIA & SECURITY RULES
+    // DECISION GATE 1: STRICT BANKING & SAFETY RULES (YES / NO CHECKS)
     // =========================================================================
-    // Every transfer is checked against these 5 strict yes/no rules FIRST,
-    // before Machine Learning runs. Each rule can also be toggled or tuned live
-    // from the "Fraud Criteria & Parameters" screen (stored in SQLite).
+    // Every transfer is checked against these 5 strict rules FIRST, before
+    // Machine Learning runs. Bank staff can also turn rules on/off or change
+    // the limits from the "Fraud Criteria & Parameters" page in the app.
     // =========================================================================
     const tL1Start = performance.now();
     let ruleTriggeredKey: string | null = null;
@@ -456,22 +458,18 @@ export class HybridFraudEngine {
     const isWatchlisted =
       config.activeWatchlistTokens.has(bvnToken) || config.activeWatchlistTokens.has(parsed.bvn_hash);
 
-    // -------------------------------------------------------------------------
-    // CONDITION 1.1 — Central Bank of Nigeria (CBN) 24-Hr BVN Watchlist Check
-    // IF Rule 1 is enabled AND the sender's Bank Verification Number (BVN)
-    // matches an active entry on the Fraud Watchlist -> INSTANT DECLINE.
-    // -------------------------------------------------------------------------
+    // RULE 1: Fraud Watchlist Check
+    // If the sender's Bank Verification Number (BVN) is on the active Central
+    // Bank of Nigeria 24-hour fraud watchlist -> BLOCK IMMEDIATELY.
     if ((!r1 || r1.enabled) && isWatchlisted) {
       ruleTriggeredKey = "RULE_01_BVN_WATCHLIST";
       ruleAction = "DECLINE";
       ruleReason =
         "Blocked by CBN March 2026 BVN Watchlist: The sender's BVN is currently listed on the active 24-hour Temporary Fraud Watchlist. All outgoing transfers are automatically halted pending compliance clearance.";
 
-    // -------------------------------------------------------------------------
-    // CONDITION 1.2 — Know Your Customer (KYC) Tier-1 Transfer Limit
-    // IF Rule 2 is enabled AND customer is KYC Tier 1 AND transfer amount is
-    // greater than ₦50,000 (or configured cap) -> INSTANT DECLINE.
-    // -------------------------------------------------------------------------
+    // RULE 2: Tier-1 Account Limit (₦50,000 maximum)
+    // If this is a basic Tier-1 account AND the customer tries to send more
+    // than ₦50,000 in one transfer -> BLOCK IMMEDIATELY.
     } else if (
       (!r2 || r2.enabled) &&
       effectiveTxn.kyc_tier === 1 &&
@@ -482,11 +480,10 @@ export class HybridFraudEngine {
       ruleAction = "DECLINE";
       ruleReason = `Blocked by CBN KYC Tier-1 Limit: This Tier-1 account attempted to send ₦${effectiveTxn.amount_ngn.toLocaleString()}, which exceeds the statutory single-transaction limit of ₦${cap.toLocaleString()}.`;
 
-    // -------------------------------------------------------------------------
-    // CONDITION 1.3 — Phone-Chip Swap (SIM Swap) + Mobile Short Code (USSD)
-    // IF Rule 3 is enabled AND a SIM swap happened within 48 hours
-    // AND channel is USSD (*xxx#) AND wrong PIN tries >= 2 -> INSTANT DECLINE.
-    // -------------------------------------------------------------------------
+    // RULE 3: Phone-Chip Swap (SIM Swap) + Bank Short Code (*xxx#)
+    // If the customer's phone chip was replaced within the last 48 hours
+    // AND the transfer uses a mobile short code (USSD)
+    // AND they typed the wrong PIN 2 or more times -> BLOCK IMMEDIATELY.
     } else if (
       (!r3 || r3.enabled) &&
       effectiveTxn.sim_swap_within_48h === 1 &&
@@ -497,11 +494,9 @@ export class HybridFraudEngine {
       ruleAction = "DECLINE";
       ruleReason = `Blocked by SIM-Swap USSD Protection: A recent telecom SIM replacement (< 48h) combined with a USSD transfer and ${effectiveTxn.failed_pin_attempts_1h} failed PIN attempts matches an active SIM-swap account-takeover attack.`;
 
-    // -------------------------------------------------------------------------
-    // CONDITION 1.4 — Anti-Brute-Force Wrong PIN / OTP Lockout
-    // IF Rule 5 is enabled AND wrong PIN/OTP attempts in the last 1 hour
-    // are 4 or more -> INSTANT DECLINE (Stops password-guessing attacks).
-    // -------------------------------------------------------------------------
+    // RULE 4: Too Many Wrong PINs (Stops Password Guessing)
+    // If someone typed the wrong PIN 4 or more times in the last 1 hour
+    // -> BLOCK IMMEDIATELY.
     } else if (
       (!r5 || r5.enabled) &&
       effectiveTxn.failed_pin_attempts_1h >= Number(r5?.params?.max_failed_pins_1h ?? 4)
@@ -510,12 +505,12 @@ export class HybridFraudEngine {
       ruleAction = "DECLINE";
       ruleReason = `Blocked by Anti-Brute-Force Lockout: ${effectiveTxn.failed_pin_attempts_1h} consecutive failed PIN/OTP attempts were detected within 1 hour, exceeding the safety cap of ${Number(r5?.params?.max_failed_pins_1h ?? 4)}.`;
 
-    // -------------------------------------------------------------------------
-    // CONDITION 1.5 — Late-Night Foreign IP / VPN Account Drain
-    // IF Rule 4 is enabled AND foreign/VPN IP == 1 AND night time (11PM–4AM)
-    // AND balance emptied > 85% AND amount > ₦200,000 -> STEP_UP_CHALLENGE
-    // (Transfer is paused until customer passes Biometrics or One-Time Password).
-    // -------------------------------------------------------------------------
+    // RULE 5: Late-Night Transfer from Outside Nigeria Emptying the Account
+    // If the transfer comes from abroad / hidden location (VPN)
+    // AND it is late at night (11:00 PM to 4:59 AM)
+    // AND it tries to empty more than 85% of the account balance
+    // AND the amount is over ₦200,000
+    // -> PAUSE AND ASK FOR EXTRA PROOF (Fingerprint or One-Time Password).
     } else if (
       (!r4 || r4.enabled) &&
       effectiveTxn.is_foreign_ip === 1 &&
@@ -541,11 +536,9 @@ export class HybridFraudEngine {
     const { rawMap, scaledVector } = this.model.extractFeatures(effectiveTxn);
     const featLatency = Number((performance.now() - tFeatStart).toFixed(3));
 
-    // =========================================================================
-    // FAST-PATH EXIT GATE:
-    // If Layer 1 returned "DECLINE", STOP immediately! We bypass Machine Learning
-    // to guarantee sub-millisecond blocking and return risk_score = 1.0 (100%).
-    // =========================================================================
+    // INSTANT STOP GATE:
+    // If Gate 1 above said "DECLINE", STOP right here! We do not waste time
+    // running Machine Learning — we block the transfer immediately (100% risk).
     if (ruleAction === "DECLINE") {
       trace.push({
         layer: "Layer 2: ML Scoring Engine",
@@ -616,15 +609,16 @@ export class HybridFraudEngine {
     });
 
     // =========================================================================
-    // DECISION GATE 2 (LAYER 2): MACHINE LEARNING + SELF-LEARNING ENGINE
+    // DECISION GATE 2: MACHINE LEARNING + SELF-LEARNING SCORE (0% TO 100%)
     // =========================================================================
-    // Step 2A: Run the 100-Tree Gradient Boosted Decision Tree (GBDT) model
-    //          (see gbdtModel.ts -> predictProbability) on the 24 scaled clues.
-    // Step 2B: Add the Online Self-Learning adjustment (see onlineLearner.ts)
-    //          learned from past Fraud Analyst confirmations/corrections.
-    // Step 2C: Check the Branch Insider Override condition (for large ₦5M+
-    //          branch debits draining >80% of balance on an unknown terminal).
-    // Step 2D: If the ML model is ever offline, fall back safely to penalty rules.
+    //   Step A: Ask our 100 trained Decision Trees (gbdtModel.ts) to score
+    //           the 24 clues from this transfer.
+    //   Step B: Add any new lessons the app has learned from bank staff clicks
+    //           (onlineLearner.ts) to get the final fraud risk percentage.
+    //   Step C: Check the Bank Branch Insider safety rule (₦5M+ branch debit
+    //           emptying >80% of the account from an unknown computer).
+    //   Step D: If the Machine Learning file is ever missing, use a simple
+    //           backup point system so transfers are still protected.
     // =========================================================================
     const tL2Start = performance.now();
     let mlProb = 0.05;
@@ -636,13 +630,13 @@ export class HybridFraudEngine {
     const learnState = this.learner.getState();
 
     if (this.model.isLoaded() && !config.simulateMlFailure) {
-      // Step 2A: Get base fraud score from the 100 exported decision trees
+      // Step A: Ask the 100 trained decision trees for the base fraud score
       const pred = this.model.predictProbability(scaledVector);
       baseGbdtProb = pred.probability;
       treesEvaluated = this.model.getMetadata()?.tree_count ?? 100;
 
-      // Step 2B: Add self-learning adjustment (log-odds delta) from analyst feedback
-      // and convert the combined score into a final 0% to 100% probability (sigmoid)
+      // Step B: Add the self-learning adjustment from past staff feedback
+      // and turn the combined score into a clean 0% to 100% risk percentage
       const onlineLogOddsDelta = this.learner.computeLogOddsDelta(scaledVector);
       const combinedRaw = Math.max(Math.min(pred.rawLogOdds + onlineLogOddsDelta, 500), -500);
       mlProb = 1.0 / (1.0 + Math.exp(-combinedRaw));
@@ -655,9 +649,9 @@ export class HybridFraudEngine {
 
       const branchFloor = Number(config.rules["BEHAVIORAL_CRITERIA"]?.params?.branch_override_floor_ngn ?? 5000000);
       const depAlert = Number(config.rules["BEHAVIORAL_CRITERIA"]?.params?.depletion_alert_ratio ?? 0.7);
-      // Step 2C — CONDITION 2.1 (Branch Insider Override Safeguard):
-      // IF channel is BRANCH AND amount >= ₦5,000,000 AND balance drained > 80%
-      // AND terminal/device is unrecognized -> force risk score to at least 91% (DECLINE).
+      // Step C — Bank Branch Insider Safety Check:
+      // If it is a BRANCH transfer of ₦5,000,000 or more, emptying over 80%
+      // of the account on an unrecognized terminal -> raise risk to at least 91%.
       if (
         effectiveTxn.channel === "BRANCH" &&
         effectiveTxn.amount_ngn >= branchFloor &&
@@ -674,9 +668,8 @@ export class HybridFraudEngine {
         summary: `Evaluated ${treesEvaluated} boosted trees (base ${(baseGbdtProb * 100).toFixed(1)}%) + Online Gen #${learnState.generation} (${onlineDeltaProb >= 0 ? "+" : ""}${(onlineDeltaProb * 100).toFixed(1)}%) → ${(mlProb * 100).toFixed(1)}%`,
       });
     } else {
-      // Step 2D — GRACEFUL FALLBACK CONDITIONS (If ML model is unavailable):
-      // Start at 5% base risk and add fixed risk weights for major fraud signals
-      // so transfers are still screened even without the ML model file.
+      // Step D — Backup Safety Check (only runs if the ML model is offline):
+      // Start at 5% risk and add fixed risk points for major red flags.
       triggeredBy = "FALLBACK_RULE_ENGINE";
       let score = 0.05;
       if (rawMap.sim_swap_within_48h === 1) score += 0.4;
@@ -706,18 +699,13 @@ export class HybridFraudEngine {
     };
 
     // =========================================================================
-    // DECISION GATE 3 (LAYER 3): FINAL TRI-BAND DECISION GATE
+    // DECISION GATE 3: FINAL CALL (APPROVE / ASK FOR EXTRA CHECK / BLOCK)
     // =========================================================================
-    // This is the final gate that decides whether the money goes through or not,
-    // using the two configurable risk thresholds (default: 0.35 and 0.70):
-    //   1. IF Layer 1 flagged STEP_UP_CHALLENGE (Foreign Nocturnal Drain)
-    //        -> STEP_UP_CHALLENGE (Require Biometric or Hardware OTP)
-    //   2. ELSE IF Final ML Risk Score >= 0.70 (70% or higher)
-    //        -> DECLINE (Block transfer & alert Compliance Officer)
-    //   3. ELSE IF Final ML Risk Score >= 0.35 (Between 35% and 69.9%)
-    //        -> STEP_UP_CHALLENGE (Request Second-Factor / OTP confirmation)
-    //   4. ELSE (Final ML Risk Score < 0.35 / Below 35%)
-    //        -> APPROVE (Allow instant bank settlement)
+    // Uses two simple cutoff numbers (default: 35% and 70%):
+    //   1. If Gate 1 asked for an extra check     -> PAUSE FOR EXTRA CHECK (OTP)
+    //   2. If Fraud Risk is 70% or higher (>=0.70)-> BLOCK TRANSFER (DECLINE)
+    //   3. If Fraud Risk is 35% to 69% (>=0.35)   -> PAUSE FOR EXTRA CHECK (OTP)
+    //   4. If Fraud Risk is below 35% (<0.35)     -> ALLOW TRANSFER (APPROVE)
     // =========================================================================
     const tL3Start = performance.now();
     let decision: FraudDecision;

@@ -1,3 +1,5 @@
+// File: softwareApp/nbfds-desktop/packages/engine/src/onlineLearner.ts
+
 import { FEATURE_COLUMNS, OnlineLearningState } from "@nbfds/shared";
 
 /**
@@ -72,18 +74,18 @@ export class OnlineSelfLearner {
 
   /**
    * ===========================================================================
-   * SELF-LEARNING UPDATE GATE (OFFLINE INCREMENTAL LEARNING)
+   * HOW THE APP LEARNS FROM BANK STAFF FEEDBACK (SELF-LEARNING)
    * ===========================================================================
-   * Runs every time a Fraud Analyst clicks "Confirm Fraud" (trueLabel = 1) or
-   * "False Positive / Legitimate" (trueLabel = 0):
-   *   1. Computes the mistake: `error = trueLabel - priorProbability`
-   *      - If analyst says FRAUD (1) and model guessed 0.20 -> error = +0.80
-   *        (pushes weights UP so similar future transfers get a higher risk score).
-   *      - If analyst says LEGIT (0) and model guessed 0.85 -> error = -0.85
-   *        (pushes weights DOWN to prevent repeat false alarms).
-   *   2. Updates all 24 feature weights using Stochastic Gradient Descent (SGD)
-   *      with L2 regularization (l2 = 0.005) so weights never explode.
-   *   3. Increments `generation` (Gen #0 -> Gen #1 -> Gen #2...) and saves to SQLite.
+   * Runs every time a bank fraud officer clicks "Confirm Fraud" (1) or
+   * "False Alarm / Normal Transfer" (0):
+   *   1. Checks how wrong the software's guess was:
+   *      - If the officer says "This WAS fraud" (1) and the app only guessed 20%,
+   *        the app raises the importance of those clues so it catches similar
+   *        scams next time.
+   *      - If the officer says "This was NORMAL" (0) and the app guessed 85%,
+   *        the app lowers the importance of those clues to stop false alarms.
+   *   2. Saves the updated lesson to the local database and increases the
+   *      Model Generation number (Gen #0 -> Gen #1 -> Gen #2...).
    * ===========================================================================
    */
   public learnFromFeedback(
@@ -95,12 +97,12 @@ export class OnlineSelfLearner {
     const priorRaw = Math.max(Math.min(baseRawLogOdds + priorDelta, 500), -500);
     const priorProbability = 1.0 / (1.0 + Math.exp(-priorRaw));
 
-    // Calculate how far off the system's prediction was from the analyst's verdict
+    // Measure the gap between the officer's real answer and the app's guess
     const error = trueLabel - priorProbability;
-    const lr = this.state.learning_rate; // Default: 0.18 (step size)
-    const l2 = 0.005;                    // Regularization penalty for stability
+    const lr = this.state.learning_rate; // How fast the app learns from each click
+    const l2 = 0.005;                    // Small brake so numbers stay balanced
 
-    // Adjust bias and all 24 clue weights based on the error
+    // Nudge each of the 24 clue weights up or down based on the mistake
     this.state.bias = Math.max(Math.min(this.state.bias + lr * error * 0.5, 2.0), -2.0);
     for (let i = 0; i < this.state.weights.length; i++) {
       const x = Math.max(Math.min(scaledVector[i] ?? 0, 5), -5);
@@ -108,7 +110,7 @@ export class OnlineSelfLearner {
       this.state.weights[i] = Number(Math.max(Math.min(nextW, 2.5), -2.5).toFixed(6));
     }
 
-    // Advance the model generation counter so the UI shows it learned something new
+    // Move up to the next learning generation (shown live in the app header)
     this.state.generation += 1;
     this.state.samples_learned += 1;
     if (trueLabel === 1) this.state.confirmed_fraud_learned += 1;

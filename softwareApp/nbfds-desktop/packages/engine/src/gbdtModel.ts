@@ -1,3 +1,5 @@
+// File: softwareApp/nbfds-desktop/packages/engine/src/gbdtModel.ts
+
 import fs from "fs";
 import path from "path";
 import { FEATURE_COLUMNS, TransactionInput } from "@nbfds/shared";
@@ -141,19 +143,15 @@ export class OfflineGBDTModel {
 
   /**
    * ===========================================================================
-   * MACHINE LEARNING DECISION TREE ENGINE (100 BOOSTED DECISION TREES)
+   * HOW THE 100 MACHINE LEARNING DECISION TREES VOTE ON A TRANSFER
    * ===========================================================================
-   * Runs the exact 100 decision trees exported from Python's scikit-learn
-   * HistGradientBoostingClassifier completely offline in TypeScript:
-   *   1. Start with the model's baseline log-odds score.
-   *   2. For each of the 100 trees, walk down from the root node (idx = 0):
-   *        - Read the clue value `val = scaledVector[node.f]`
-   *        - IF `val <= node.t` (threshold), go LEFT (`node.l`)
-   *        - ELSE go RIGHT (`node.r`)
-   *      until reaching a leaf node (`leaf === 1`), then add the leaf's weight.
-   *   3. Convert the final summed log-odds score into a probability between
-   *      0.00 (0% fraud risk) and 1.00 (100% fraud risk) using the Sigmoid formula:
-   *      probability = 1 / (1 + e^(-raw)).
+   * Think of this like 100 experienced bank officers voting on the transfer:
+   *   1. Each tree asks a chain of simple yes/no questions about the 24 clues
+   *      (for example: "Is the amount emptied <= 70%? Go left. Otherwise go right.").
+   *   2. At the bottom of each tree, that tree casts a small vote (positive vote
+   *      means "looks like fraud", negative vote means "looks safe").
+   *   3. We add up all 100 votes and convert the total into a clean percentage
+   *      between 0% (completely safe) and 100% (definitely fraud).
    * ===========================================================================
    */
   public predictProbability(scaledVector: number[]): {
@@ -168,25 +166,25 @@ export class OfflineGBDTModel {
     let raw = this.artifact.baseline_prediction;
     const splitCounts = new Array<number>(this.artifact.feature_columns.length).fill(0);
 
-    // Evaluate all 100 decision trees one after another
+    // Walk through all 100 decision trees one by one
     for (const nodes of this.artifact.trees) {
       let idx = 0;
       while (nodes[idx].leaf === 0) {
         const node = nodes[idx];
-        splitCounts[node.f] += 1; // Track which clue was checked (for explainability)
+        splitCounts[node.f] += 1; // Count which clue this tree checked
         const val = scaledVector[node.f];
         if (Number.isNaN(val)) {
           idx = node.ml === 1 ? node.l : node.r;
         } else if (val <= node.t) {
-          idx = node.l; // Clue is <= tree split threshold -> go LEFT branch
+          idx = node.l; // Answer is YES (clue <= cutoff) -> go LEFT
         } else {
-          idx = node.r; // Clue is >  tree split threshold -> go RIGHT branch
+          idx = node.r; // Answer is NO  (clue >  cutoff) -> go RIGHT
         }
       }
-      raw += nodes[idx].v; // Add this tree's leaf vote to the total log-odds
+      raw += nodes[idx].v; // Add this tree's final vote to the running total
     }
 
-    // Sigmoid conversion: turns raw log-odds into a 0%–100% fraud probability
+    // Turn the combined vote total into a 0% to 100% fraud risk percentage
     const clamped = Math.max(Math.min(raw, 500), -500);
     const probability = 1.0 / (1.0 + Math.exp(-clamped));
 
