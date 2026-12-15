@@ -71,7 +71,20 @@ export class OnlineSelfLearner {
   }
 
   /**
-   * Performs one online SGD update step given a labeled transaction (1 = fraud, 0 = legitimate).
+   * ===========================================================================
+   * SELF-LEARNING UPDATE GATE (OFFLINE INCREMENTAL LEARNING)
+   * ===========================================================================
+   * Runs every time a Fraud Analyst clicks "Confirm Fraud" (trueLabel = 1) or
+   * "False Positive / Legitimate" (trueLabel = 0):
+   *   1. Computes the mistake: `error = trueLabel - priorProbability`
+   *      - If analyst says FRAUD (1) and model guessed 0.20 -> error = +0.80
+   *        (pushes weights UP so similar future transfers get a higher risk score).
+   *      - If analyst says LEGIT (0) and model guessed 0.85 -> error = -0.85
+   *        (pushes weights DOWN to prevent repeat false alarms).
+   *   2. Updates all 24 feature weights using Stochastic Gradient Descent (SGD)
+   *      with L2 regularization (l2 = 0.005) so weights never explode.
+   *   3. Increments `generation` (Gen #0 -> Gen #1 -> Gen #2...) and saves to SQLite.
+   * ===========================================================================
    */
   public learnFromFeedback(
     scaledVector: number[],
@@ -82,10 +95,12 @@ export class OnlineSelfLearner {
     const priorRaw = Math.max(Math.min(baseRawLogOdds + priorDelta, 500), -500);
     const priorProbability = 1.0 / (1.0 + Math.exp(-priorRaw));
 
+    // Calculate how far off the system's prediction was from the analyst's verdict
     const error = trueLabel - priorProbability;
-    const lr = this.state.learning_rate;
-    const l2 = 0.005;
+    const lr = this.state.learning_rate; // Default: 0.18 (step size)
+    const l2 = 0.005;                    // Regularization penalty for stability
 
+    // Adjust bias and all 24 clue weights based on the error
     this.state.bias = Math.max(Math.min(this.state.bias + lr * error * 0.5, 2.0), -2.0);
     for (let i = 0; i < this.state.weights.length; i++) {
       const x = Math.max(Math.min(scaledVector[i] ?? 0, 5), -5);
@@ -93,6 +108,7 @@ export class OnlineSelfLearner {
       this.state.weights[i] = Number(Math.max(Math.min(nextW, 2.5), -2.5).toFixed(6));
     }
 
+    // Advance the model generation counter so the UI shows it learned something new
     this.state.generation += 1;
     this.state.samples_learned += 1;
     if (trueLabel === 1) this.state.confirmed_fraud_learned += 1;

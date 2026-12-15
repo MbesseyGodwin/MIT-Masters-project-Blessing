@@ -139,6 +139,23 @@ export class OfflineGBDTModel {
     return { rawMap, scaledVector: vector };
   }
 
+  /**
+   * ===========================================================================
+   * MACHINE LEARNING DECISION TREE ENGINE (100 BOOSTED DECISION TREES)
+   * ===========================================================================
+   * Runs the exact 100 decision trees exported from Python's scikit-learn
+   * HistGradientBoostingClassifier completely offline in TypeScript:
+   *   1. Start with the model's baseline log-odds score.
+   *   2. For each of the 100 trees, walk down from the root node (idx = 0):
+   *        - Read the clue value `val = scaledVector[node.f]`
+   *        - IF `val <= node.t` (threshold), go LEFT (`node.l`)
+   *        - ELSE go RIGHT (`node.r`)
+   *      until reaching a leaf node (`leaf === 1`), then add the leaf's weight.
+   *   3. Convert the final summed log-odds score into a probability between
+   *      0.00 (0% fraud risk) and 1.00 (100% fraud risk) using the Sigmoid formula:
+   *      probability = 1 / (1 + e^(-raw)).
+   * ===========================================================================
+   */
   public predictProbability(scaledVector: number[]): {
     probability: number;
     rawLogOdds: number;
@@ -151,23 +168,25 @@ export class OfflineGBDTModel {
     let raw = this.artifact.baseline_prediction;
     const splitCounts = new Array<number>(this.artifact.feature_columns.length).fill(0);
 
+    // Evaluate all 100 decision trees one after another
     for (const nodes of this.artifact.trees) {
       let idx = 0;
       while (nodes[idx].leaf === 0) {
         const node = nodes[idx];
-        splitCounts[node.f] += 1;
+        splitCounts[node.f] += 1; // Track which clue was checked (for explainability)
         const val = scaledVector[node.f];
         if (Number.isNaN(val)) {
           idx = node.ml === 1 ? node.l : node.r;
         } else if (val <= node.t) {
-          idx = node.l;
+          idx = node.l; // Clue is <= tree split threshold -> go LEFT branch
         } else {
-          idx = node.r;
+          idx = node.r; // Clue is >  tree split threshold -> go RIGHT branch
         }
       }
-      raw += nodes[idx].v;
+      raw += nodes[idx].v; // Add this tree's leaf vote to the total log-odds
     }
 
+    // Sigmoid conversion: turns raw log-odds into a 0%–100% fraud probability
     const clamped = Math.max(Math.min(raw, 500), -500);
     const probability = 1.0 / (1.0 + Math.exp(-clamped));
 

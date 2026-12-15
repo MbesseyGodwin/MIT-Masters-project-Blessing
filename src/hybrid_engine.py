@@ -33,8 +33,16 @@ class HybridFraudEngine:
 
     def evaluate_rules(self, txn: Dict[str, Any]) -> Tuple[bool, str, str]:
         """
-        Layer 1: Deterministic Compliance & Instant Safety Rules
-        Returns (is_rule_triggered, rule_action, rule_reason)
+        ========================================================================
+        DECISION GATE 1 (LAYER 1): HARD BANKING & CENTRAL BANK OF NIGERIA RULES
+        ========================================================================
+        Before the Machine Learning (ML) model even looks at a transfer, EVERY
+        transaction must pass through these 5 strict yes/no safety conditions.
+        If a hard rule fails, the system blocks the transfer immediately in
+        under 1 millisecond.
+
+        Returns a 3-part result:
+          (is_rule_triggered: True/False, rule_action: DECLINE/CHALLENGE/PASS, rule_reason: code)
         """
         bvn = txn.get("bvn_hash", "")
         amount = float(txn.get("amount_ngn", 0.0))
@@ -46,26 +54,51 @@ class HybridFraudEngine:
         is_night = int(txn.get("is_night_time", 0))
         depletion = float(txn.get("balance_depletion_ratio", 0.0))
 
-        # Rule 1: CBN BVN Watchlist Match (Immediate Hard Block)
+        # ----------------------------------------------------------------------
+        # CONDITION 1.1 — Central Bank of Nigeria (CBN) BVN Watchlist Check
+        # IF the sender's Bank Verification Number (BVN) is on the active fraud
+        # watchlist -> INSTANT DECLINE (Block transfer immediately).
+        # ----------------------------------------------------------------------
         if bvn in self.bvn_watchlist:
             return True, "DECLINE", "CBN_REGULATORY_BVN_WATCHLIST_MATCH"
 
-        # Rule 2: KYC Tier 1 Transaction Limit (CBN NIP Policy max ₦50,000 per transaction)
+        # ----------------------------------------------------------------------
+        # CONDITION 1.2 — Know Your Customer (KYC) Tier-1 Transfer Limit
+        # IF the customer has a Tier-1 account AND tries to send more than
+        # ₦50,000 in one transfer -> INSTANT DECLINE (Breaks CBN Tier-1 cap).
+        # ----------------------------------------------------------------------
         if kyc_tier == 1 and amount > 50000.0:
             return True, "DECLINE", "KYC_TIER_1_LIMIT_EXCEEDED"
 
-        # Rule 3: Severe SIM Swap Attack Vector
+        # ----------------------------------------------------------------------
+        # CONDITION 1.3 — Phone-Chip Swap (SIM Swap) + Mobile Short Code (USSD)
+        # IF the customer's phone chip (SIM) was replaced within the last 48 hours
+        # AND the transfer uses USSD (*xxx#) AND there were 2 or more wrong PINs
+        # in the last hour -> INSTANT DECLINE (Classic Nigerian SIM-swap drain).
+        # ----------------------------------------------------------------------
         if sim_swap == 1 and channel == "USSD" and failed_pins >= 2:
             return True, "DECLINE", "HIGH_RISK_SIM_SWAP_USSD_INTERCEPT"
 
-        # Rule 4: Severe Nocturnal Account Drain via Foreign IP
+        # ----------------------------------------------------------------------
+        # CONDITION 1.4 — Late-Night Foreign Internet Account Drain
+        # IF the request comes from outside Nigeria / VPN (is_foreign == 1)
+        # AND it is late at night (11:00 PM - 4:59 AM, is_night == 1)
+        # AND it empties more than 85% of the balance (depletion > 0.85)
+        # AND the amount is over ₦200,000 -> PAUSE FOR STEP-UP CHALLENGE
+        # (Ask for Biometrics or One-Time Password before allowing).
+        # ----------------------------------------------------------------------
         if is_foreign == 1 and is_night == 1 and depletion > 0.85 and amount > 200000.0:
             return True, "CHALLENGE_STEP_UP", "ANOMALOUS_FOREIGN_NOCTURNAL_DRAIN"
 
-        # Rule 5: Multiple PIN failures lock
+        # ----------------------------------------------------------------------
+        # CONDITION 1.5 — Anti-Brute-Force Wrong PIN Lockout
+        # IF the user has typed the wrong Personal Identification Number (PIN)
+        # 4 or more times in the last 1 hour -> INSTANT DECLINE (Account locked).
+        # ----------------------------------------------------------------------
         if failed_pins >= 4:
             return True, "DECLINE", "EXCESSIVE_FAILED_PIN_ATTEMPTS"
 
+        # If none of the 5 rules above were broken, pass to Decision Gate 2 (ML)
         return False, "PASS", "NO_RULE_VIOLATION"
 
     def explain_decision(self, txn: Dict[str, Any], risk_score: float) -> list:
@@ -94,11 +127,21 @@ class HybridFraudEngine:
 
     def process_transaction(self, txn: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Full Hybrid Decisioning Pipeline
+        ========================================================================
+        MASTER FRAUD DECISION PIPELINE (3 DECISION GATES IN ORDER)
+        ========================================================================
+        Every banking transfer flows through 3 sequential gates:
+          GATE 1 -> Hard CBN & Security Rules (evaluate_rules)
+          GATE 2 -> Machine Learning (ML) Fraud Probability Score (0.00 to 1.00)
+          GATE 3 -> Final Tri-Band Decision (APPROVE / STEP_UP_CHALLENGE / DECLINE)
         """
         t_start = time.time()
-        
-        # 1. Evaluate Rule Layer
+
+        # ======================================================================
+        # GATE 1: CHECK HARD POLICY RULES FIRST (FAST PATH < 1 ms)
+        # If a hard DECLINE rule (Watchlist, Tier-1 Cap, SIM-Swap USSD, 4+ PINs)
+        # fired, STOP immediately and return DECLINE with risk_score = 1.0 (100%).
+        # ======================================================================
         rule_triggered, rule_action, rule_reason = self.evaluate_rules(txn)
         if rule_triggered and rule_action == "DECLINE":
             latency_ms = (time.time() - t_start) * 1000
@@ -114,20 +157,34 @@ class HybridFraudEngine:
                 "latency_ms": round(latency_ms, 2)
             }
 
-        # 2. Evaluate ML Layer
+        # ======================================================================
+        # GATE 2: MACHINE LEARNING (ML) RISK SCORING ENGINE
+        # Converts the transaction into 24 behavioral clues (engineer_features)
+        # and asks our trained 100-tree HistGradientBoostingClassifier model:
+        # "What is the probability (0.00 to 1.00) that this transfer is fraud?"
+        # ======================================================================
         if self.is_loaded and self.model is not None and self.scaler is not None:
             df_single = pd.DataFrame([txn])
             X_single = engineer_features(df_single, is_training=False, scaler=self.scaler)
             ml_prob = float(self.model.predict_proba(X_single)[0, 1])
         else:
-            # Fallback heuristic score if model not trained yet
+            # SAFETY FALLBACK CONDITION (If ML model file is ever missing/offline):
+            # Start with a 5% base risk and add penalty points for major red flags
+            # so the bank is NEVER left unprotected.
             base_score = 0.05
             if txn.get("sim_swap_within_48h", 0) == 1: base_score += 0.40
             if txn.get("balance_depletion_ratio", 0) > 0.8: base_score += 0.30
             if txn.get("device_matches_profile", 1) == 0: base_score += 0.20
             ml_prob = min(base_score, 0.99)
 
-        # 3. Decision Triage
+        # ======================================================================
+        # GATE 3: FINAL TRI-BAND DECISION GATE (PASS / CHALLENGE / DECLINE)
+        # Converts the continuous ML probability (0% to 100%) into 1 of 3 actions:
+        #   - Band 1 (Rule 4 triggered)       -> STEP_UP_CHALLENGE (Ask OTP/Biometrics)
+        #   - Band 2 (ml_prob >= 0.70 / 70%)  -> DECLINE (Block transfer immediately)
+        #   - Band 3 (ml_prob >= 0.35 / 35%)  -> STEP_UP_CHALLENGE (Ask 2FA / OTP)
+        #   - Band 4 (ml_prob <  0.35 / 35%)  -> APPROVE (Allow instant transfer)
+        # ======================================================================
         if rule_triggered and rule_action == "CHALLENGE_STEP_UP":
             final_decision = "STEP_UP_CHALLENGE"
             action_rec = "TRIGGER_BIOMETRIC_OR_OTP_VERIFICATION"
